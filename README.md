@@ -22,6 +22,11 @@ AI-DLC integrates with **Claude Code** (Anthropic's terminal/IDE coding agent—
    cd /path/to/your-project
    aidlc config --harness claude
    aidlc doctor
+   aidlc version   # → aidlc 2.11.5 (runtime 2.11.5)
+   aidlc doctor    # → 0 problems, 0 warnings. Your install is ready.
+
+   Add --verbose to aidlc doctor to see every individual check. You can also run /aidlc --doctor inside Claude Code, which runs the same check.
+
    ```
    Personal preferences are stored in `.claude/settings.local.json` and `aidlc.settings.local.json` (both git-ignored), while shared workflow files can be committed so teammates get the same setup ([01-getting-started.md](https://github.com/awslabs/aidlc-workflows/blob/main/docs/guide/01-getting-started.md)).
 
