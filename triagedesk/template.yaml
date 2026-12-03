@@ -1,0 +1,202 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  TriageDesk serverless CRUD baseline (API Gateway HTTP API + Lambda + DynamoDB).
+  This service is already deployed and running in this AWS account. It creates a
+  ticket and fetches one by id, storing each ticket in DynamoDB exactly as
+  submitted.
+
+# ---------------------------------------------------------------------------
+# NOTE ON THIS FILE
+# This is the application-level view of TriageDesk, and it is READ-ONLY context in
+# this lab. You do not edit or redeploy it.
+#
+# In the real deployment the platform team also runs this function inside a
+# dedicated, internet-free VPC: private subnets and a GATEWAY VPC endpoint for
+# DynamoDB, which is the only AWS service the function calls. Its execution role
+# carries the AWS-managed AWSLambdaVPCAccessExecutionRole so the function can create
+# ENIs. Log delivery is performed by the Lambda service, so there is no Logs
+# endpoint. That networking is infrastructure you do not own, so it is intentionally
+# left out here to keep this file focused on the application.
+# ---------------------------------------------------------------------------
+
+Resources:
+
+  # --- Data ---------------------------------------------------------------
+  TicketsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: TriageDeskTickets
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: ticketId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ticketId
+          KeyType: HASH
+
+  # --- Function log group (pre-created so retention and ARN are deterministic) ---
+  FunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      LogGroupName: /aws/lambda/TriageDeskTicketsFunction
+      RetentionInDays: 7
+
+  # --- Execution role (CloudWatch Logs delivery + DynamoDB access to the table) ---
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: TriageDeskExecutionRole
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: TriageDeskRuntime
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Logs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/TriageDeskTicketsFunction:*'
+              - Sid: DynamoDB
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt TicketsTable.Arn
+                  - !Sub '${TicketsTable.Arn}/index/*'
+
+  # --- Function (create and fetch a ticket) ---
+  TicketsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn:
+      - FunctionLogGroup
+    Properties:
+      FunctionName: TriageDeskTicketsFunction
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt ExecutionRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TicketsTable
+      Code:
+        ZipFile: |
+          import json
+          import os
+          import uuid
+          import datetime
+
+          _table = None
+
+
+          def _get_table():
+              global _table
+              if _table is None:
+                  import boto3
+                  _table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+              return _table
+
+
+          def _resp(code, body):
+              return {
+                  "statusCode": code,
+                  "headers": {"Content-Type": "application/json"},
+                  "body": json.dumps(body),
+              }
+
+
+          def handler(event, context):
+              route = event.get("routeKey", "")
+
+              if route == "POST /tickets":
+                  data = json.loads(event.get("body") or "{}")
+                  item = {
+                      "ticketId": str(uuid.uuid4()),
+                      "subject": data.get("subject", ""),
+                      "description": data.get("description", ""),
+                      "severity": data.get("severity", "low"),
+                      "customerTier": data.get("customerTier", "free"),
+                      "category": data.get("category", "general"),
+                      "status": "open",
+                      "createdAt": datetime.datetime.utcnow().isoformat() + "Z",
+                  }
+                  # The service stores the ticket exactly as submitted.
+                  _get_table().put_item(Item=item)
+                  return _resp(201, item)
+
+              if route == "GET /tickets/{id}":
+                  ticket_id = (event.get("pathParameters") or {}).get("id")
+                  result = _get_table().get_item(Key={"ticketId": ticket_id})
+                  item = result.get("Item")
+                  if not item:
+                      return _resp(404, {"message": "Ticket not found"})
+                  return _resp(200, item)
+
+              return _resp(400, {"message": "Unsupported route"})
+
+  # --- HTTP API -----------------------------------------------------------
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: TriageDeskApi
+      ProtocolType: HTTP
+
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt TicketsFunction.Arn
+      IntegrationMethod: POST
+      PayloadFormatVersion: "2.0"
+
+  CreateRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "POST /tickets"
+      Target: !Sub "integrations/${Integration}"
+
+  GetRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "GET /tickets/{id}"
+      Target: !Sub "integrations/${Integration}"
+
+  DefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: "$default"
+      AutoDeploy: true
+
+  InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref TicketsFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*"
+
+Outputs:
+
+  ApiEndpoint:
+    Description: Base URL of the TriageDesk API. Call POST {ApiEndpoint}/tickets and GET {ApiEndpoint}/tickets/{id}.
+    Value: !GetAtt HttpApi.ApiEndpoint
