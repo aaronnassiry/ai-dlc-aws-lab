@@ -119,3 +119,6 @@ Running `claude` with no arguments only opens an interactive session, so nothing
    ```bash
    claude '/aidlc "Build a REST API for inventory management"'
    ```
+
+## 5. Example
+https://github.com/awslabs/aidlc-workflows/blob/main/docs/guide/01-getting-started.md#5-your-first-run-in-claude-code
