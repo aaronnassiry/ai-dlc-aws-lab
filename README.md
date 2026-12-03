@@ -21,7 +21,6 @@ AI-DLC integrates with **Claude Code** (Anthropic's terminal/IDE coding agent—
    ```bash
    cd /path/to/your-project
    aidlc config --harness claude
-   aidlc doctor
    aidlc version   # → aidlc 2.11.5 (runtime 2.11.5)
    aidlc doctor    # → 0 problems, 0 warnings. Your install is ready.
 
