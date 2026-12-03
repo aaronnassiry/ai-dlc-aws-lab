@@ -1,3 +1,6 @@
+https://github.com/awslabs/aidlc-workflows
+https://bit.ly/4iYMQkj
+
 # Using `awslabs/aidlc-workflows` with Claude Code
 
 This guide summarizes how to install, configure, and run [AWS Labs' AI-DLC Workflows (`awslabs/aidlc-workflows`)](https://github.com/awslabs/aidlc-workflows) with **Claude Code**, including all available commands, the 33 lifecycle stages across 5 phases, and options for auto-invoking `/aidlc`.
